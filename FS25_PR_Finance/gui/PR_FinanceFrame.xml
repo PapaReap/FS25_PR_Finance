@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<GUI onCreate="onCreate">
+    <GuiElement id="frameRoot" position="0px 0px" size="1920px 1080px" visible="true">
+    <!-- <GuiElement profile="fs25_ingameMenuFrame" id="frameRoot" position="0px 0px" size="1920px 1080px" visible="true"> -->
+        <Bitmap position="240px -80px" size="1640px 880px" imageColor="0.04 0.05 0.04 0.92" visible="true"/>
+
+        <Text position="280px -105px" size="900px 44px" textSize="32px" textBold="true" textUpperCase="true" textColor="0.65 0.88 0.25 1" text="$l10n_pr_finance_title" visible="true"/>
+        <Bitmap position="280px -155px" size="1560px 2px" imageColor="0.57 0.78 0.16 0.65" visible="true"/>
+
+        <!-- Top 4 Summary Cards -->
+        <GuiElement id="summaryRow" position="280px -180px" size="1560px 120px" visible="true">
+            <Bitmap position="0px 0px" size="375px 115px" imageColor="0.11 0.13 0.11 0.95" visible="true">
+                <Bitmap position="0px 0px" size="375px 4px" imageColor="0.57 0.78 0.16 1" visible="true"/>
+                <Text position="20px -18px" size="335px 24px" textSize="16px" textColor="0.72 0.76 0.72 1" text="$l10n_pr_finance_cash" visible="true"/>
+                <Text id="valCash" position="20px -54px" size="335px 42px" textSize="28px" textBold="true" textColor="1 1 1 1" text="$0" visible="true"/>
+            </Bitmap>
+
+            <Bitmap position="395px 0px" size="375px 115px" imageColor="0.11 0.13 0.11 0.95" visible="true">
+                <Bitmap position="0px 0px" size="375px 4px" imageColor="0.57 0.78 0.16 1" visible="true"/>
+                <Text position="20px -18px" size="335px 24px" textSize="16px" textColor="0.72 0.76 0.72 1" text="$l10n_pr_finance_net_worth" visible="true"/>
+                <Text id="valNetWorth" position="20px -54px" size="335px 42px" textSize="28px" textBold="true" textColor="1 1 1 1" text="$0" visible="true"/>
+            </Bitmap>
+
+            <Bitmap position="790px 0px" size="375px 115px" imageColor="0.11 0.13 0.11 0.95" visible="true">
+                <Bitmap position="0px 0px" size="375px 4px" imageColor="0.57 0.78 0.16 1" visible="true"/>
+                <Text position="20px -18px" size="335px 24px" textSize="16px" textColor="0.72 0.76 0.72 1" text="$l10n_pr_finance_total_liabilities" visible="true"/>
+                <Text id="valLiabilities" position="20px -54px" size="335px 42px" textSize="28px" textBold="true" textColor="1 1 1 1" text="$0" visible="true"/>
+            </Bitmap>
+
+            <Bitmap position="1185px 0px" size="375px 115px" imageColor="0.11 0.13 0.11 0.95" visible="true">
+                <Bitmap position="0px 0px" size="375px 4px" imageColor="0.57 0.78 0.16 1" visible="true"/>
+                <Text position="20px -18px" size="335px 24px" textSize="16px" textColor="0.72 0.76 0.72 1" text="$l10n_pr_finance_credit_score" visible="true"/>
+                <Text id="valCredit" position="20px -54px" size="335px 42px" textSize="28px" textBold="true" textColor="0.65 0.88 0.25 1" text="680 (Fair)" visible="true"/>
+            </Bitmap>
+        </GuiElement>
+
+        <!-- Left Panel: Assets Breakdown -->
+        <Bitmap position="280px -320px" size="760px 520px" imageColor="0.09 0.11 0.09 0.92" visible="true">
+            <Text position="24px -20px" size="710px 28px" textSize="18px" textBold="true" textColor="0.65 0.88 0.25 1" text="ASSETS BREAKDOWN" visible="true"/>
+
+            <Text position="24px -70px" size="350px 28px" textSize="18px" text="$l10n_pr_finance_farmland" visible="true"/>
+            <Text id="valFarmland" position="390px -70px" size="345px 28px" textSize="18px" textAlignment="right" text="$0" visible="true"/>
+
+            <Text position="24px -115px" size="350px 28px" textSize="18px" text="$l10n_pr_finance_buildings" visible="true"/>
+            <Text id="valBuildings" position="390px -115px" size="345px 28px" textSize="18px" textAlignment="right" text="$0" visible="true"/>
+
+            <Text position="24px -160px" size="350px 28px" textSize="18px" text="$l10n_pr_finance_equipment" visible="true"/>
+            <Text id="valEquipment" position="390px -160px" size="345px 28px" textSize="18px" textAlignment="right" text="$0" visible="true"/>
+
+            <Text position="24px -205px" size="350px 28px" textSize="18px" text="$l10n_pr_finance_livestock" visible="true"/>
+            <Text id="valLivestock" position="390px -205px" size="345px 28px" textSize="18px" textAlignment="right" text="$0" visible="true"/>
+
+            <Text position="24px -250px" size="350px 28px" textSize="18px" text="$l10n_pr_finance_inventory" visible="true"/>
+            <Text id="valInventory" position="390px -250px" size="345px 28px" textSize="18px" textAlignment="right" text="$0" visible="true"/>
+
+            <Bitmap position="24px -300px" size="710px 2px" imageColor="0.30 0.35 0.30 1" visible="true"/>
+
+            <Text position="24px -320px" size="350px 30px" textSize="20px" textBold="true" text="$l10n_pr_finance_total_assets" visible="true"/>
+            <Text id="valTotalAssets" position="390px -320px" size="345px 30px" textSize="20px" textBold="true" textAlignment="right" text="$0" visible="true"/>
+
+            <Button id="btnTakePersonalLoan" profile="buttonOK" position="24px -430px" size="225px 50px" text="NEW PERSONAL LOAN" onClick="onClickNewPersonalLoan" visible="true"/>
+            <Button id="btnTakeLandLoan" profile="buttonOK" position="267px -430px" size="225px 50px" text="NEW LAND LOAN" onClick="onClickNewLandLoan" visible="true"/>
+            <!-- <Button id="btnToggleAutoPay" profile="buttonBack" position="510px -430px" size="225px 50px" text="AUTO-PAY: OFF" onClick="onClickToggleAutoPay" visible="true"/> -->
+			<Button id="btnToggleAutoPay" position="510px -430px" size="225px 50px" text="AUTO-PAY: OFF" onClick="onClickToggleAutoPay" visible="true"/>
+        </Bitmap>
+
+        <!-- Right Panel: Active Loans Summary & Actions -->
+        <Bitmap position="1060px -320px" size="780px 520px" imageColor="0.09 0.11 0.09 0.92" visible="true">
+            <Text position="24px -20px" size="730px 28px" textSize="18px" textBold="true" textColor="0.65 0.88 0.25 1" text="ACTIVE LOANS" visible="true"/>
+            <Text id="valLoansSummary" position="24px -70px" size="730px 320px" textSize="18px" textColor="0.92 0.94 0.92 1" text="No active loans." visible="true"/>
+
+            <Button id="btnPayInstallment" profile="buttonOK" position="24px -430px" size="250px 50px" text="PAY FIRST LOAN" onClick="onClickPayInstallment" visible="true"/>
+            <Button id="btnPayOffLoan" profile="buttonOK" position="294px -430px" size="250px 50px" text="PAY OFF FIRST LOAN" onClick="onClickPayOffSelected" visible="true"/>
+        </Bitmap>
+    </GuiElement>
+</GUI>

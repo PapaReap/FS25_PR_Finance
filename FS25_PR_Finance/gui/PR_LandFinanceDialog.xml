@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<GUI onOpen="onOpen" onClose="onClose">
+    <GuiElement profile="newLayer"/>
+    <Bitmap profile="dialogFullscreenBg"/>
+
+    <GuiElement profile="fs25_dialogBg" size="720px 520px">
+        <ThreePartBitmap profile="fs25_dialogBgMiddleSmall"/>
+        <ThreePartBitmap profile="fs25_dialogBgTopSmall"/>
+        <ThreePartBitmap profile="fs25_dialogBgBottom"/>
+
+        <GuiElement profile="fs25_dialogContentContainer">
+            <GuiElement profile="emptyPanel" position="0px 0px" size="640px 432px">
+                <Text profile="fs25_dialogTitle" position="20px -12px" size="640px 30px" text="FINANCE PROPERTY"/>
+                <ThreePartBitmap profile="fs25_lineSeparatorTopHighlighted" position="20px -44px" size="260px 2px"/>
+
+                <Text profile="fs25_textDefault" position="65px 300px" size="600px 22px" textSize="15px" textBold="true" textUpperCase="true" textColor="0.65 0.88 0.25 1" text="AGREEMENT TERMS"/>
+
+                <Text profile="fs25_textDefault" position="65px 265px" size="215px 32px" textSize="15px" textVerticalAlignment="middle" textColor="0.85 0.88 0.85 1" text="Down Payment"/>
+                <MultiTextOption profile="fs25_multiTextOption" id="optDeposit" position="248px 267px" size="220px 32px" onClick="onChangeDeposit"/>
+
+                <Text profile="fs25_textDefault" position="65px 227px" size="215px 32px" textSize="15px" textVerticalAlignment="middle" textColor="0.85 0.88 0.85 1" text="Term"/>
+                <MultiTextOption profile="fs25_multiTextOption" id="optTerm" position="248px 229px" size="220px 32px" onClick="onChangeTerm"/>
+
+                <ThreePartBitmap profile="fs25_lineSeparatorTop" position="26px -215px" size="598px 2px"/>
+                <Text profile="fs25_textDefault" position="65px 183px" size="600px 22px" textSize="15px" textBold="true" textUpperCase="true" textColor="0.65 0.88 0.25 1" text="PROPERTY LOAN OFFER"/>
+
+                <Text profile="fs25_textDefault" position="65px 159px" size="295px 20px" textSize="15px" textVerticalAlignment="middle" textColor="0.85 0.88 0.85 1" text="Land Value"/>
+                <Text profile="fs25_textDefault" id="txtLandValue" position="324px 159px" size="300px 20px" textSize="15px" textBold="true" textAlignment="right" textVerticalAlignment="middle" textColor="1 1 1 1" text="$0"/>
+
+                <Text profile="fs25_textDefault" position="65px 139px" size="295px 20px" textSize="15px" textVerticalAlignment="middle" textColor="0.85 0.88 0.85 1" text="Down Payment"/>
+                <Text profile="fs25_textDefault" id="txtDownValue" position="324px 139px" size="300px 20px" textSize="15px" textBold="true" textAlignment="right" textVerticalAlignment="middle" textColor="1 1 1 1" text="$0"/>
+
+                <Text profile="fs25_textDefault" position="65px 119px" size="295px 20px" textSize="15px" textVerticalAlignment="middle" textColor="0.85 0.88 0.85 1" text="Origination Fee (2%)"/>
+                <Text profile="fs25_textDefault" id="txtOriginationFee" position="324px 119px" size="300px 20px" textSize="15px" textBold="true" textAlignment="right" textVerticalAlignment="middle" textColor="0.95 0.78 0.30 1" text="$0"/>
+
+                <Text profile="fs25_textDefault" position="65px 99px" size="295px 20px" textSize="15px" textVerticalAlignment="middle" textColor="0.85 0.88 0.85 1" text="Current Loan Amount"/>
+                <Text profile="fs25_textDefault" id="txtLoanAmount" position="324px 99px" size="300px 20px" textSize="15px" textBold="true" textAlignment="right" textVerticalAlignment="middle" textColor="1 1 1 1" text="$0"/>
+
+                <Text profile="fs25_textDefault" position="65px 79px" size="295px 20px" textSize="15px" textVerticalAlignment="middle" textColor="0.85 0.88 0.85 1" text="APR"/>
+                <Text profile="fs25_textDefault" id="txtAprValue" position="324px 79px" size="300px 20px" textSize="15px" textBold="true" textAlignment="right" textVerticalAlignment="middle" textColor="0.65 0.88 0.25 1" text="0.00%"/>
+
+                <Text profile="fs25_textDefault" position="65px 55px" size="295px 24px" textSize="16px" textBold="true" textVerticalAlignment="middle" textColor="1 1 1 1" text="Current Monthly Payment"/>
+                <Text profile="fs25_textDefault" id="txtMonthlyPayment" position="324px 55px" size="300px 24px" textSize="17px" textBold="true" textAlignment="right" textVerticalAlignment="middle" textColor="0.65 0.88 0.25 1" text="$0"/>
+            </GuiElement>
+        </GuiElement>
+
+        <BoxLayout profile="fs25_dialogButtonBox">
+            <Button profile="buttonOK" id="btnApplyLoan" text="Apply for Loan" onClick="onClickApplyLoan"/>
+            <Bitmap profile="fs25_dialogButtonBoxSeparator"/>
+            <Button profile="buttonBack" id="btnCancel" text="Cancel" onClick="onClickCancel"/>
+        </BoxLayout>
+    </GuiElement>
+</GUI>

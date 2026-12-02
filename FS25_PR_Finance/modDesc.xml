@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<modDesc descVersion="92">
+    <author>PapaReap</author>
+    <version>0.1.0.0</version>
+    <title>
+        <en>PapaReap Finance</en>
+    </title>
+    <description>
+        <en>Lightweight farm finance mod with credit-tiered loans, net worth tracking, vehicle/equipment financing, and manual or optional auto-payments.</en>
+    </description>
+    <iconFilename>icon_prFinance.dds</iconFilename>
+    <multiplayer supported="true"/>
+
+    <l10n filenamePrefix="l10n/l10n"/>
+
+    <actions>
+        <action name="PR_FINANCE_SHOP" category="MENU" axisType="HALF"/>
+    </actions>
+
+    <inputBinding>
+        <actionBinding action="PR_FINANCE_SHOP">
+            <binding device="KB_MOUSE_DEFAULT" input="KEY_c"/>
+        </actionBinding>
+    </inputBinding>
+
+    <extraSourceFiles>
+        <sourceFile filename="scripts/PR_FinanceCore.lua"/>
+        <sourceFile filename="scripts/PR_LoanEngine.lua"/>
+        <sourceFile filename="scripts/PR_NetWorthCalc.lua"/>
+        <sourceFile filename="scripts/PR_FinanceNet.lua"/>
+        <sourceFile filename="scripts/PR_FinanceFrame.lua"/>
+        <sourceFile filename="scripts/PR_LandFinanceDialog.lua"/>
+        <sourceFile filename="scripts/PR_VehicleFinanceDialog.lua"/>
+        <sourceFile filename="scripts/PR_PersonalFinanceDialog.lua"/>
+        <sourceFile filename="scripts/PR_FinanceUI.lua"/>
+    </extraSourceFiles>
+</modDesc>

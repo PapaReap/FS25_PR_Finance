@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<l10n>
+    <texts>
+        <text name="input_PR_FINANCE_SHOP" text="Finance New / Used"/>
+        <text name="pr_finance_shop_btn" text="Finance New"/>
+        <text name="pr_finance_used_btn" text="Finance Used"/>
+        <text name="pr_finance_title" text="PAPAREAP FINANCE"/>
+        <text name="pr_finance_net_worth" text="Net Worth"/>
+        <text name="pr_finance_total_assets" text="Total Assets"/>
+        <text name="pr_finance_total_liabilities" text="Total Liabilities"/>
+        <text name="pr_finance_cash" text="Bank Account Balance"/>
+        <text name="pr_finance_farmland" text="Farmland"/>
+        <text name="pr_finance_buildings" text="Buildings"/>
+        <text name="pr_finance_equipment" text="Equipment"/>
+        <text name="pr_finance_livestock" text="Livestock"/>
+        <text name="pr_finance_inventory" text="Inventory"/>
+        <text name="pr_finance_credit_score" text="Credit Score"/>
+        <text name="pr_finance_credit_tier" text="Credit Tier"/>
+        <text name="pr_finance_autopay" text="Auto-Pay"/>
+        <text name="pr_finance_loan_personal" text="Personal Loan"/>
+        <text name="pr_finance_loan_land" text="Land Loan"/>
+        <text name="pr_finance_loan_vehicle" text="Vehicle Loan"/>
+        <text name="pr_finance_loan_equipment" text="Equipment Loan"/>
+        <text name="pr_finance_use_custom_loans" text="Use PapaReap Finance for loans and credit terms."/>
+    </texts>
+</l10n>
