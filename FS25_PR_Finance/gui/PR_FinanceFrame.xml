@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8" standalone="no" ?>
 <GUI onCreate="onCreate">
     <GuiElement id="frameRoot" position="0px 0px" size="1920px 1080px" visible="true">
-    <!-- <GuiElement profile="fs25_ingameMenuFrame" id="frameRoot" position="0px 0px" size="1920px 1080px" visible="true"> -->
         <Bitmap position="240px -80px" size="1640px 880px" imageColor="0.04 0.05 0.04 0.92" visible="true"/>
 
         <Text position="280px -105px" size="900px 44px" textSize="32px" textBold="true" textUpperCase="true" textColor="0.65 0.88 0.25 1" text="$l10n_pr_finance_title" visible="true"/>
         <Bitmap position="280px -155px" size="1560px 2px" imageColor="0.57 0.78 0.16 0.65" visible="true"/>
+
+        <!-- Native Sub-Tab Buttons -->
+        <Button id="btnTabOverview" profile="ingameMenuTabToggle" position="280px -148px" size="240px 42px" text="OVERVIEW" onClick="onClickTabOverview" visible="true"/>
+        <Button id="btnTabLoans" profile="ingameMenuTabToggle" position="532px -148px" size="260px 42px" text="LOANS" onClick="onClickTabLoans" visible="true"/>
 
         <!-- Top 4 Summary Cards -->
         <GuiElement id="summaryRow" position="280px -180px" size="1560px 120px" visible="true">
@@ -58,10 +61,7 @@
             <Text position="24px -320px" size="350px 30px" textSize="20px" textBold="true" text="$l10n_pr_finance_total_assets" visible="true"/>
             <Text id="valTotalAssets" position="390px -320px" size="345px 30px" textSize="20px" textBold="true" textAlignment="right" text="$0" visible="true"/>
 
-            <Button id="btnTakePersonalLoan" profile="buttonOK" position="24px -430px" size="225px 50px" text="NEW PERSONAL LOAN" onClick="onClickNewPersonalLoan" visible="true"/>
-            <Button id="btnTakeLandLoan" profile="buttonOK" position="267px -430px" size="225px 50px" text="NEW LAND LOAN" onClick="onClickNewLandLoan" visible="true"/>
-            <!-- <Button id="btnToggleAutoPay" profile="buttonBack" position="510px -430px" size="225px 50px" text="AUTO-PAY: OFF" onClick="onClickToggleAutoPay" visible="true"/> -->
-			<Button id="btnToggleAutoPay" position="510px -430px" size="225px 50px" text="AUTO-PAY: OFF" onClick="onClickToggleAutoPay" visible="true"/>
+            <Button id="btnToggleAutoPay" position="510px -430px" size="225px 50px" text="AUTO-PAY: OFF" onClick="onClickToggleAutoPay" visible="true"/>
         </Bitmap>
 
         <!-- Right Panel: Active Loans Summary & Actions -->

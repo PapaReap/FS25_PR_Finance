@@ -98,15 +98,45 @@ function PR_FinanceUI.requestLandLoan(farmId, farmlandId, loanAmount, downPaymen
     )
 end
 
--- Sends a scheduled or extra principal payment request for a specific loan ID to the server.
-function PR_FinanceUI.payLoan(loanId, amount, farmId)
+
+-- Sends a shop vehicle/equipment loan request formatted for PR_FinanceActionEvent.
+function PR_FinanceUI.requestShopLoan(farmId, category, isUsed, loanAmount, downPayment, termMonths, itemTitle)
     local id = farmId or PR_FinanceUI.getActiveFarmId()
+    local cat = category or "vehicle"
+    local usedNum = (isUsed == true) and 1 or 0
+    local downNum = math.max(0, math.floor(tonumber(downPayment) or 0))
+    local principalNum = math.max(0, math.floor(tonumber(loanAmount) or 0))
+    local cleanTitle = tostring(itemTitle or ""):gsub(":", " ")
+    local encodedLabel = string.format("shop:%s:%d:%d:%s", cat, usedNum, downNum, cleanTitle)
+
+    PR_FinanceNet.sendAction(
+        PR_FinanceNet.ACTION_REQUEST_LOAN,
+        id,
+        principalNum,
+        termMonths or 36,
+        principalNum + downNum,
+        encodedLabel
+    )
+end
+
+-- Sends a scheduled or extra principal payment request for a specific loan ID to the server.
+function PR_FinanceUI.payLoan(loanId, amount, farmId, isManualInstallment, isCatchUpPayment)
+    local id = farmId or PR_FinanceUI.getActiveFarmId()
+    local flag = 0
+    if isManualInstallment == true and isCatchUpPayment == true then
+        flag = 3
+    elseif isCatchUpPayment == true then
+        flag = 2
+    elseif isManualInstallment == true then
+        flag = 1
+    end
+
     PR_FinanceNet.sendAction(
         PR_FinanceNet.ACTION_MAKE_PAYMENT,
         id,
         amount or 0,
         loanId or 0,
-        0,
+        flag,
         ""
     )
 end
@@ -154,6 +184,10 @@ function PR_FinanceUI.registerInGameMenuPage()
         return
     end
 
+    if PR_FinanceFrame == nil or type(PR_FinanceFrame.new) ~= "function" then
+        return
+    end
+
     local inGameMenu = g_gui.screenControllers[InGameMenu] or g_inGameMenu
     if inGameMenu == nil or inGameMenu.pagingElement == nil or inGameMenu.pageFrames == nil then
         return
@@ -161,14 +195,10 @@ function PR_FinanceUI.registerInGameMenuPage()
 
     local xmlPath = PR_Finance.MOD_DIR .. "gui/PR_FinanceFrame.xml"
     local frame = PR_FinanceFrame.new()
+    if frame == nil then
+        return
+    end
     g_gui:loadGui(xmlPath, "PRFinanceFrame", frame, true)
-
-    local rootEl = frame.elements and frame.elements[1]
-    print(string.format("[PR_Finance DEBUG] rootEl=%s pos=%s size=%s vis=%s",
-        tostring(rootEl),
-        tostring(rootEl and rootEl.position),
-        tostring(rootEl and rootEl.size),
-        tostring(rootEl and rootEl.visible)))
 
     local pageName = "prFinanceFrame"
     if inGameMenu.controlIDs ~= nil then
@@ -320,13 +350,11 @@ function PR_FinanceUI.openDealerFinanceDialog(category, salePrice, onConfirmDeal
     local farmId = PR_FinanceUI.getActiveFarmId()
     local state = PR_FinanceCore.getOrCreateFarmState(farmId)
     if state == nil or PR_LoanEngine == nil then
-        print("[PR_Finance DEALER] Missing state or PR_LoanEngine")
         return
     end
 
     local price = math.floor(tonumber(salePrice) or 0)
     if price <= 0 then
-        print("[PR_Finance DEALER] Invalid salePrice <= 0")
         return
     end
 
@@ -346,21 +374,14 @@ function PR_FinanceUI.openDealerFinanceDialog(category, salePrice, onConfirmDeal
         ))
     end
 
-    print(string.format("[PR_Finance DEALER] Opening term dialog: farmId=%s cat=%s price=%d feeEst=%d",
-        tostring(farmId), tostring(category), price, feeEstimate))
-
     OptionDialog.show(
         function(selectedIdx)
             if selectedIdx == nil or selectedIdx < 1 then
-                print("[PR_Finance DEALER] Term dialog cancelled")
                 return
             end
 
             local chosenTerm = terms[selectedIdx]
             PR_FinanceUI.selectedTermMonths[category] = chosenTerm
-
-            print(string.format("[PR_Finance DEALER] Requesting loan: farmId=%s cat=%s principal=%d term=%d",
-                tostring(farmId), tostring(category), price, chosenTerm))
 
             PR_FinanceUI.requestLoan(category, price, chosenTerm, price, farmId)
 
@@ -393,7 +414,6 @@ local function injectShopFinanceButton(screen, labelText, onFinancePress)
         return false
     end
 
-    -- Reuse existing cloned button if already injected on this screen instance
     if screen.prFinanceButton ~= nil then
         if screen.prFinanceButton.setText ~= nil then
             screen.prFinanceButton:setText(labelText)
@@ -405,7 +425,6 @@ local function injectShopFinanceButton(screen, labelText, onFinancePress)
         return true
     end
 
-    -- Clone the existing Buy or Lease button so styling, focus, and layout match FS25's bottom bar
     local templateBtn = screen.buyButton or screen.leaseButton
     if templateBtn == nil then
         for _, el in ipairs(container.elements) do
@@ -492,11 +511,9 @@ function PR_FinanceUI.installDealerSaleHook()
     PR_FinanceUI._dealerHookInstalled = true
 
     if ShopConfigScreen == nil then
-        print("[PR_Finance DEALER] ShopConfigScreen is nil")
         return
     end
 
-    -- Handles financing when purchasing a used/dealer sale item from ShopConfigScreen.
     ShopConfigScreen.onClickPRDealerFinance = function(self)
         local saleObj = self.selectedSaleItem or self.usedVehicle or self.saleItem or self.storeItem
         local price = math.floor(tonumber(
@@ -506,28 +523,35 @@ function PR_FinanceUI.installDealerSaleHook()
             or 0
         ) or 0)
 
-        local isUsed = (self.isUsedVehicles == true)
-            or (self.isDealerSale == true)
-            or (self.isSale == true)
-            or (self.selectedSaleItem ~= nil)
-            or (self.usedVehicle ~= nil)
-            or (self.saleItem ~= nil)
-
-        print(string.format("[PR_Finance DEALER] Triggered: isUsed=%s price=%d storeItem=%s",
-            tostring(isUsed), price, tostring(self.storeItem and self.storeItem.categoryName)))
-
         if price <= 0 then
             return
         end
 
         local category = resolveVehicleOrEquipmentCategory(saleObj or self.storeItem)
-        PR_FinanceUI.showVehicleFinanceDialog(category, resolveStoreItemTitle(self.storeItem, saleObj), price, true, function()
-            executeFinancedShopPurchase(self, price)
-        end)
+        local itemName = (saleObj and (saleObj.name or (saleObj.storeItem and saleObj.storeItem.name)))
+            or (self.storeItem and self.storeItem.name)
+            or (category == "vehicle" and "Vehicle" or "Equipment")
+
+        if PR_FinanceUI._vehicleFinanceDialog == nil and g_gui ~= nil and PR_VehicleFinanceDialog ~= nil then
+            local dialog = PR_VehicleFinanceDialog.new()
+            g_gui:loadGui(PR_Finance.MOD_DIR .. "gui/PR_VehicleFinanceDialog.xml", "PRVehicleFinanceDialog", dialog)
+            PR_FinanceUI._vehicleFinanceDialog = dialog
+        end
+
+        if PR_FinanceUI._vehicleFinanceDialog ~= nil and g_gui ~= nil then
+            PR_FinanceUI._vehicleFinanceDialog:setShopItemData(category, itemName, price, true, PR_FinanceUI.getActiveFarmId(), function()
+                executeFinancedShopPurchase(self, price)
+            end)
+            g_gui:showDialog("PRVehicleFinanceDialog")
+        else
+            PR_FinanceUI.openDealerFinanceDialog(category, price, function()
+                executeFinancedShopPurchase(self, price)
+            end)
+        end
     end
 end
 
--- Installs InGameMenu tab, map financing, dealer financing, ShopConfigScreen hooks, and vanilla loan locks.
+-- Installs InGameMenu tab, unowned land finance, dealer financing, ShopConfigScreen hooks, and vanilla loan locks.
 function PR_FinanceUI.installShopAndLoanHooks()
     PR_FinanceUI.registerInGameMenuPage()
     PR_FinanceUI.installMapFinanceHook()
@@ -536,7 +560,6 @@ function PR_FinanceUI.installShopAndLoanHooks()
     if ShopConfigScreen ~= nil and not PR_FinanceUI._shopHookInstalled then
         PR_FinanceUI._shopHookInstalled = true
 
-        -- Handles financing for standard new shop vehicles and equipment.
         ShopConfigScreen.onClickPRFinance = function(self)
             local price = math.floor(tonumber(self.buyPrice or self.totalPrice or 0) or 0)
             if price <= 0 then
@@ -545,14 +568,26 @@ function PR_FinanceUI.installShopAndLoanHooks()
 
             local storeItem = self.storeItem
             local category = resolveVehicleOrEquipmentCategory(storeItem)
-            print(string.format("[PR_Finance SHOP] onClickPRFinance: cat=%s price=%d", category, price))
+            local itemName = (storeItem and storeItem.name) or (category == "vehicle" and "Vehicle" or "Equipment")
 
-            PR_FinanceUI.showVehicleFinanceDialog(category, resolveStoreItemTitle(storeItem, nil), price, false, function()
-                executeFinancedShopPurchase(self, price)
-            end)
+            if PR_FinanceUI._vehicleFinanceDialog == nil and g_gui ~= nil and PR_VehicleFinanceDialog ~= nil then
+                local dialog = PR_VehicleFinanceDialog.new()
+                g_gui:loadGui(PR_Finance.MOD_DIR .. "gui/PR_VehicleFinanceDialog.xml", "PRVehicleFinanceDialog", dialog)
+                PR_FinanceUI._vehicleFinanceDialog = dialog
+            end
+
+            if PR_FinanceUI._vehicleFinanceDialog ~= nil and g_gui ~= nil then
+                PR_FinanceUI._vehicleFinanceDialog:setShopItemData(category, itemName, price, false, PR_FinanceUI.getActiveFarmId(), function()
+                    executeFinancedShopPurchase(self, price)
+                end)
+                g_gui:showDialog("PRVehicleFinanceDialog")
+            else
+                PR_FinanceUI.openLoanDialog(category, price, function()
+                    executeFinancedShopPurchase(self, price)
+                end)
+            end
         end
 
-        -- Appends/updates the FINANCE button whenever ShopConfigScreen refreshes its button bar.
         ShopConfigScreen.updateButtons = Utils.appendedFunction(ShopConfigScreen.updateButtons, function(self)
             local isUsed = (self.isUsedVehicles == true)
                 or (self.isDealerSale == true)
@@ -571,11 +606,8 @@ function PR_FinanceUI.installShopAndLoanHooks()
                 end
             end
 
-            local injected = injectShopFinanceButton(self, labelText, onFinancePress)
+            injectShopFinanceButton(self, labelText, onFinancePress)
             local actionId = (InputAction and InputAction.PR_FINANCE_SHOP) or (InputAction and InputAction.MENU_EXTRA_1)
-
-            print(string.format("[PR_Finance SHOP] updateButtons fired: isUsed=%s injected=%s buyBtn=%s box=%s",
-                tostring(isUsed), tostring(injected), tostring(self.buyButton ~= nil), tostring(self.buttonBox ~= nil)))
 
             if actionId ~= nil and self.buttonsPC ~= nil then
                 local exists = false
@@ -596,7 +628,6 @@ function PR_FinanceUI.installShopAndLoanHooks()
             end
         end)
 
-        -- Also binds the input action shortcut (if registered) while ShopConfigScreen is open.
         if ShopConfigScreen.inputEvent ~= nil then
             ShopConfigScreen.inputEvent = Utils.appendedFunction(ShopConfigScreen.inputEvent, function(self, action, value, eventUsed)
                 if eventUsed then
@@ -624,7 +655,6 @@ function PR_FinanceUI.installShopAndLoanHooks()
         PR_FinanceUI._loanButtonLocked = true
 
         if InGameMenuStatisticsFrame ~= nil and InGameMenuStatisticsFrame.hasPlayerLoanPermission ~= nil then
-            -- Disables vanilla loan permission in the statistics frame in favor of PR Finance.
             InGameMenuStatisticsFrame.hasPlayerLoanPermission = Utils.overwrittenFunction(
                 InGameMenuStatisticsFrame.hasPlayerLoanPermission,
                 function()
@@ -634,12 +664,11 @@ function PR_FinanceUI.installShopAndLoanHooks()
         end
 
         if InGameMenuFinancesFrame ~= nil and InGameMenuFinancesFrame.onClickBorrowMoney ~= nil then
-            -- Intercepts vanilla borrow clicks and directs players to PapaReap Finance.
             InGameMenuFinancesFrame.onClickBorrowMoney = Utils.overwrittenFunction(InGameMenuFinancesFrame.onClickBorrowMoney, function(self, superFunc, ...)
                 if g_currentMission ~= nil and g_currentMission.addIngameNotification ~= nil then
                     g_currentMission:addIngameNotification(
                         FSBaseMission.INGAME_NOTIFICATION_INFO,
-                        g_i18n and g_i18n:getText("pr_finance_use_custom_loans") or "Use PapaReap Finance for loans and credit terms."
+                        g_i18n and g_i18n:getText("pr_finance_use_custom_loans") or "Use PR Finance for loans and credit terms."
                     )
                 end
             end)
@@ -711,81 +740,87 @@ function PR_FinanceUI.showFinancePropertyDialog(farmland)
     end
 end
 
--- Ensures the custom "Finance" context action is registered in InGameMenuMapFrame.contextActions.
-local function ensureMapFinanceContextAction(mapFrame)
-    if mapFrame == nil or mapFrame.contextActions == nil then
-        return
-    end
-
-    if InGameMenuMapFrame.ACTIONS == nil then
-        InGameMenuMapFrame.ACTIONS = {}
-    end
-
-    if InGameMenuMapFrame.ACTIONS.PR_FINANCE == nil then
-        local maxId = 0
-        for _, actionId in pairs(InGameMenuMapFrame.ACTIONS) do
-            if type(actionId) == "number" then
-                maxId = math.max(maxId, actionId)
-            end
-        end
-        for actionId, _ in pairs(mapFrame.contextActions) do
-            if type(actionId) == "number" then
-                maxId = math.max(maxId, actionId)
-            end
-        end
-        InGameMenuMapFrame.ACTIONS.PR_FINANCE = maxId + 1
-    end
-
-    local actionId = InGameMenuMapFrame.ACTIONS.PR_FINANCE
-    if mapFrame.contextActions[actionId] == nil then
-        mapFrame.contextActions[actionId] = {
-            title = "Finance",
-            callback = function(frame)
-                if PR_FinanceUI._financeActionLock then
-                    return
-                end
-                PR_FinanceUI._financeActionLock = true
-
-                local targetFrame = frame or mapFrame
-                local land = targetFrame and targetFrame.selectedFarmland
-                print("[PR_Finance DEBUG] FINANCE action triggered farmland=" .. tostring(land and land.id))
-
-                local function runDialogAndUnlock()
-                    PR_FinanceUI.showFinancePropertyDialog(land)
-                    PR_FinanceUI._financeActionLock = false
-                end
-
-                if g_currentMission ~= nil and g_currentMission.addUpdateable ~= nil then
-                    local task = {
-                        delay = 0.05,
-                        update = function(t, dt)
-                            t.delay = t.delay - (dt or 0) / 1000
-                            if t.delay <= 0 then
-                                if g_currentMission.removeUpdateable ~= nil then
-                                    g_currentMission:removeUpdateable(t)
-                                end
-                                runDialogAndUnlock()
-                            end
-                        end
-                    }
-                    g_currentMission:addUpdateable(task)
-                else
-                    runDialogAndUnlock()
-                end
-            end,
-            isActive = false
-        }
-    end
-end
-
--- Hooks InGameMenuMapFrame.onLoadMapFinished and setMapInputContext so "Finance" appears on unowned land.
+-- Hooks InGameMenuMapFrame.setMapInputContext so unowned farmland can open PR_LandFinanceDialog
+-- without injecting extra entries into mapFrame.contextActions that shift hotspot slots.
 function PR_FinanceUI.installMapFinanceHook()
+    local function attachToMapFrame(mapFrame)
+        if mapFrame == nil or mapFrame.contextActions == nil then
+            return
+        end
+
+        if InGameMenuMapFrame.ACTIONS == nil then
+            InGameMenuMapFrame.ACTIONS = {}
+        end
+
+        if InGameMenuMapFrame.ACTIONS.PR_FINANCE == nil then
+            local maxId = 0
+            for _, actionId in pairs(InGameMenuMapFrame.ACTIONS) do
+                if type(actionId) == "number" then
+                    maxId = math.max(maxId, actionId)
+                end
+            end
+            for actionId, _ in pairs(mapFrame.contextActions) do
+                if type(actionId) == "number" then
+                    maxId = math.max(maxId, actionId)
+                end
+            end
+            InGameMenuMapFrame.ACTIONS.PR_FINANCE = maxId + 1
+        end
+
+        local actionId = InGameMenuMapFrame.ACTIONS.PR_FINANCE
+        if mapFrame.contextActions[actionId] == nil then
+            mapFrame.contextActions[actionId] = {
+                title = "Finance",
+                callback = function(frame)
+                    local targetFrame = frame or mapFrame
+                    local ctxEntry = targetFrame and targetFrame.contextActions and targetFrame.contextActions[actionId]
+                    if ctxEntry == nil or not ctxEntry.isActive then
+                        return
+                    end
+
+                    local land = targetFrame.selectedFarmland
+                    if land == nil or not PR_FinanceUI.isFarmlandAvailable(land) then
+                        return
+                    end
+
+                    if PR_FinanceUI._financeActionLock then
+                        return
+                    end
+                    PR_FinanceUI._financeActionLock = true
+
+                    local function runDialogAndUnlock()
+                        PR_FinanceUI.showFinancePropertyDialog(land)
+                        PR_FinanceUI._financeActionLock = false
+                    end
+
+                    if g_currentMission ~= nil and g_currentMission.addUpdateable ~= nil then
+                        local task = {
+                            delay = 0.05,
+                            update = function(t, dt)
+                                t.delay = t.delay - (dt or 0) / 1000
+                                if t.delay <= 0 then
+                                    if g_currentMission.removeUpdateable ~= nil then
+                                        g_currentMission:removeUpdateable(t)
+                                    end
+                                    runDialogAndUnlock()
+                                end
+                            end
+                        }
+                        g_currentMission:addUpdateable(task)
+                    else
+                        runDialogAndUnlock()
+                    end
+                end,
+                isActive = false
+            }
+        end
+    end
+
     local menu = (g_gui and g_gui.screenControllers and g_gui.screenControllers[InGameMenu])
         or g_inGameMenu
         or (g_currentMission and g_currentMission.inGameMenu)
-    local activeMapFrame = menu and menu.pageMap
-    if activeMapFrame ~= nil then
-        ensureMapFinanceContextAction(activeMapFrame)
+    if menu ~= nil and menu.pageMap ~= nil then
+        attachToMapFrame(menu.pageMap)
     end
 
     if PR_FinanceUI._mapHookInstalled or InGameMenuMapFrame == nil then
@@ -793,23 +828,20 @@ function PR_FinanceUI.installMapFinanceHook()
     end
     PR_FinanceUI._mapHookInstalled = true
 
-    InGameMenuMapFrame.onLoadMapFinished = Utils.overwrittenFunction(InGameMenuMapFrame.onLoadMapFinished, function(self, superFunc)
-        ensureMapFinanceContextAction(self)
-        if superFunc ~= nil then
-            superFunc(self)
-        end
-    end)
+    if InGameMenuMapFrame.onLoadMapFinished ~= nil then
+        InGameMenuMapFrame.onLoadMapFinished = Utils.appendedFunction(InGameMenuMapFrame.onLoadMapFinished, function(self)
+            attachToMapFrame(self)
+        end)
+    end
 
-    InGameMenuMapFrame.setMapInputContext = Utils.overwrittenFunction(InGameMenuMapFrame.setMapInputContext, function(self, superFunc, enterVehicleActive, resetVehicleActive, sellVehicleActive, visitPlaceActive, setMarkerActive, removeMarkerActive, buyFarmlandActive, sellFarmlandActive, manageActive)
-        ensureMapFinanceContextAction(self)
-        local actionId = InGameMenuMapFrame.ACTIONS and InGameMenuMapFrame.ACTIONS.PR_FINANCE
-        if self.contextActions ~= nil and actionId ~= nil and self.contextActions[actionId] ~= nil then
-            local available = (self.selectedFarmland ~= nil) and PR_FinanceUI.isFarmlandAvailable(self.selectedFarmland)
-            self.contextActions[actionId].isActive = (buyFarmlandActive == true) and available
-        end
-
-        if superFunc ~= nil then
-            superFunc(self, enterVehicleActive, resetVehicleActive, sellVehicleActive, visitPlaceActive, setMarkerActive, removeMarkerActive, buyFarmlandActive, sellFarmlandActive, manageActive)
-        end
-    end)
+    if InGameMenuMapFrame.setMapInputContext ~= nil then
+        InGameMenuMapFrame.setMapInputContext = Utils.appendedFunction(InGameMenuMapFrame.setMapInputContext, function(self, enterVehicleActive, resetVehicleActive, sellVehicleActive, visitPlaceActive, setMarkerActive, removeMarkerActive, buyFarmlandActive, sellFarmlandActive, manageActive)
+            attachToMapFrame(self)
+            local actionId = InGameMenuMapFrame.ACTIONS and InGameMenuMapFrame.ACTIONS.PR_FINANCE
+            if self.contextActions ~= nil and actionId ~= nil and self.contextActions[actionId] ~= nil then
+                local available = (self.selectedFarmland ~= nil) and PR_FinanceUI.isFarmlandAvailable(self.selectedFarmland)
+                self.contextActions[actionId].isActive = (buyFarmlandActive == true) and available
+            end
+        end)
+    end
 end

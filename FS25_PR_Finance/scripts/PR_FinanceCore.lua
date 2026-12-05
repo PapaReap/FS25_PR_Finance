@@ -35,6 +35,9 @@ function PR_FinanceCore.createEmptyFarmState(farmId)
         migratedStartingLoan = false,
         creditScore = PR_FinanceCore.settings.defaultCreditScore or 680,
         autoPayEnabled = PR_FinanceCore.settings.autoPayDefault == true,
+        consecutiveMissedPayments = 0,
+        onTimeStreak = 0,
+        permanentCreditDamage = false,
         nextLoanId = 1,
         loans = {},
         netWorth = {
@@ -52,8 +55,8 @@ function PR_FinanceCore.createEmptyFarmState(farmId)
     }
 end
 
--- Builds a normalized loan table with opening ledger entries (down payment, origination fee, principal).
-function PR_FinanceCore.createLoanRecord(id, category, principal, annualRate, termMonths, remainingMonths, balance, monthlyPayment, dueDay, label, farmlandId, ledger, downPayment, originationFee)
+-- Builds a normalized loan table with opening loan documentation ledger entries.
+function PR_FinanceCore.createLoanRecord(id, category, principal, annualRate, termMonths, remainingMonths, balance, monthlyPayment, dueDay, label, farmlandId, ledger, downPayment, originationFee, lastInstallmentPeriod, isPastDue, pastDueAmount, lastPaidDuePeriod, consecutiveMissedPayments, onTimeStreak)
     local entries = {}
     if type(ledger) == "table" then
         for _, entry in ipairs(ledger) do
@@ -61,9 +64,19 @@ function PR_FinanceCore.createLoanRecord(id, category, principal, annualRate, te
         end
     else
         local currentPeriod = (g_currentMission and g_currentMission.environment and g_currentMission.environment.currentPeriod) or 1
+        local principalAmt = math.floor(tonumber(principal) or 0)
+        local ratePct = (tonumber(annualRate) or 0) * 100
+        local termMos = math.floor(tonumber(termMonths) or 0)
         local downAmt = math.floor(tonumber(downPayment) or 0)
         local feeAmt = math.floor(tonumber(originationFee) or 0)
         local feePctDisplay = ((PR_LoanEngine and PR_LoanEngine.getOriginationFeePct and PR_LoanEngine.getOriginationFeePct()) or 0.02) * 100
+
+        table.insert(entries, {
+            period = currentPeriod,
+            kind = "loan_opened",
+            amount = principalAmt,
+            note = string.format("Loan Originated (%d mos @ %.2f%% APR)", termMos, ratePct)
+        })
 
         if downAmt > 0 then
             table.insert(entries, {
@@ -82,13 +95,6 @@ function PR_FinanceCore.createLoanRecord(id, category, principal, annualRate, te
                 note = string.format("Origination Fee (%.1f%%)", feePctDisplay)
             })
         end
-
-        table.insert(entries, {
-            period = currentPeriod,
-            kind = "loan_opened",
-            amount = math.floor(tonumber(principal) or 0),
-            note = string.format("Loan Principal (%d mos @ %.2f%%)", tonumber(termMonths) or 0, (tonumber(annualRate) or 0) * 100)
-        })
     end
 
     return {
@@ -101,6 +107,13 @@ function PR_FinanceCore.createLoanRecord(id, category, principal, annualRate, te
         balance = balance,
         monthlyPayment = monthlyPayment or 0,
         nextDueDay = dueDay or 0,
+        nextDuePeriod = dueDay or 0,
+        lastInstallmentPeriod = lastInstallmentPeriod,
+        lastPaidDuePeriod = lastPaidDuePeriod,
+        isPastDue = isPastDue == true,
+        pastDueAmount = math.max(0, math.floor(tonumber(pastDueAmount or 0) or 0)),
+        consecutiveMissedPayments = math.max(0, math.floor(tonumber(consecutiveMissedPayments or 0) or 0)),
+        onTimeStreak = math.max(0, math.floor(tonumber(onTimeStreak or 0) or 0)),
         label = label or "",
         farmlandId = farmlandId ~= nil and tonumber(farmlandId) or nil,
         ledger = entries
@@ -237,11 +250,15 @@ function PR_FinanceCore.saveToXML()
             xmlFile:setBool(farmKey .. "#migratedStartingLoan", state.migratedStartingLoan == true)
             xmlFile:setInt(farmKey .. "#creditScore", state.creditScore or 680)
             xmlFile:setBool(farmKey .. "#autoPayEnabled", state.autoPayEnabled == true)
+            xmlFile:setInt(farmKey .. "#consecutiveMissedPayments", state.consecutiveMissedPayments or 0)
+            xmlFile:setInt(farmKey .. "#onTimeStreak", state.onTimeStreak or 0)
+            xmlFile:setBool(farmKey .. "#permanentCreditDamage", state.permanentCreditDamage == true)
             xmlFile:setInt(farmKey .. "#nextLoanId", state.nextLoanId or 1)
 
             local loans = state.loans or {}
             for loanIdx, loan in ipairs(loans) do
                 local loanKey = string.format("%s.loans.loan(%d)", farmKey, loanIdx - 1)
+                local savedDue = tonumber(loan.nextDuePeriod or loan.nextDueDay) or 0
                 xmlFile:setInt(loanKey .. "#id", loan.id or 0)
                 xmlFile:setString(loanKey .. "#category", loan.category or "personal")
                 xmlFile:setFloat(loanKey .. "#principal", loan.principal or 0)
@@ -250,9 +267,26 @@ function PR_FinanceCore.saveToXML()
                 xmlFile:setInt(loanKey .. "#remainingMonths", loan.remainingMonths or 0)
                 xmlFile:setFloat(loanKey .. "#balance", loan.balance or 0)
                 xmlFile:setFloat(loanKey .. "#monthlyPayment", loan.monthlyPayment or 0)
-                xmlFile:setInt(loanKey .. "#nextDueDay", loan.nextDueDay or 0)
+                xmlFile:setInt(loanKey .. "#nextDueDay", savedDue)
+                xmlFile:setInt(loanKey .. "#lastInstallmentPeriod", loan.lastInstallmentPeriod or 0)
+                xmlFile:setInt(loanKey .. "#lastPaidDuePeriod", loan.lastPaidDuePeriod or 0)
+                xmlFile:setBool(loanKey .. "#isPastDue", loan.isPastDue == true)
+                xmlFile:setFloat(loanKey .. "#pastDueAmount", loan.pastDueAmount or 0)
+                xmlFile:setInt(loanKey .. "#consecutiveMissedPayments", loan.consecutiveMissedPayments or 0)
+                xmlFile:setInt(loanKey .. "#onTimeStreak", loan.onTimeStreak or 0)
                 xmlFile:setString(loanKey .. "#label", loan.label or "")
                 xmlFile:setInt(loanKey .. "#farmlandId", loan.farmlandId or 0)
+
+                local ledger = loan.ledger or {}
+                for entryIdx, entry in ipairs(ledger) do
+                    if entry ~= nil then
+                        local entryKey = string.format("%s.ledger.entry(%d)", loanKey, entryIdx - 1)
+                        xmlFile:setInt(entryKey .. "#period", entry.period or 1)
+                        xmlFile:setString(entryKey .. "#kind", entry.kind or "entry")
+                        xmlFile:setFloat(entryKey .. "#amount", entry.amount or 0)
+                        xmlFile:setString(entryKey .. "#note", entry.note or "")
+                    end
+                end
             end
 
             farmIndex = farmIndex + 1
@@ -288,6 +322,9 @@ function PR_FinanceCore.loadFromXML()
             state.migratedStartingLoan = xmlFile:getBool(farmKey .. "#migratedStartingLoan") == true
             state.creditScore = xmlFile:getInt(farmKey .. "#creditScore") or 680
             state.autoPayEnabled = xmlFile:getBool(farmKey .. "#autoPayEnabled") == true
+            state.consecutiveMissedPayments = xmlFile:getInt(farmKey .. "#consecutiveMissedPayments") or 0
+            state.onTimeStreak = xmlFile:getInt(farmKey .. "#onTimeStreak") or 0
+            state.permanentCreditDamage = xmlFile:getBool(farmKey .. "#permanentCreditDamage") == true
             state.nextLoanId = xmlFile:getInt(farmKey .. "#nextLoanId") or 1
 
             xmlFile:iterate(farmKey .. ".loans.loan", function(_, loanKey)
@@ -295,6 +332,36 @@ function PR_FinanceCore.loadFromXML()
                 if loadedLandId <= 0 then
                     loadedLandId = nil
                 end
+
+                local loadedLastPeriod = xmlFile:getInt(loanKey .. "#lastInstallmentPeriod") or 0
+                if loadedLastPeriod <= 0 then
+                    loadedLastPeriod = nil
+                end
+
+                local loadedLastPaidDue = xmlFile:getInt(loanKey .. "#lastPaidDuePeriod") or 0
+                if loadedLastPaidDue <= 0 then
+                    loadedLastPaidDue = nil
+                end
+
+                local loadedDueDay = xmlFile:getInt(loanKey .. "#nextDueDay") or 0
+                -- Backfill older save XML where installment was paid for loadedDueDay before lastPaidDuePeriod existed
+                if loadedLastPaidDue == nil and loadedLastPeriod ~= nil and loadedDueDay > 0 and loadedLastPeriod >= loadedDueDay then
+                    loadedLastPaidDue = loadedDueDay
+                    loadedDueDay = loadedDueDay + 1
+                end
+
+                local loadedMissed = xmlFile:getInt(loanKey .. "#consecutiveMissedPayments") or 0
+                local loadedOnTime = xmlFile:getInt(loanKey .. "#onTimeStreak") or 0
+
+                local loadedLedger = {}
+                xmlFile:iterate(loanKey .. ".ledger.entry", function(_, entryKey)
+                    table.insert(loadedLedger, {
+                        period = xmlFile:getInt(entryKey .. "#period") or 1,
+                        kind = xmlFile:getString(entryKey .. "#kind") or "entry",
+                        amount = xmlFile:getFloat(entryKey .. "#amount") or 0,
+                        note = xmlFile:getString(entryKey .. "#note") or ""
+                    })
+                end)
 
                 local loan = PR_FinanceCore.createLoanRecord(
                     xmlFile:getInt(loanKey .. "#id") or 0,
@@ -305,9 +372,18 @@ function PR_FinanceCore.loadFromXML()
                     xmlFile:getInt(loanKey .. "#remainingMonths") or 0,
                     xmlFile:getFloat(loanKey .. "#balance") or 0,
                     xmlFile:getFloat(loanKey .. "#monthlyPayment") or 0,
-                    xmlFile:getInt(loanKey .. "#nextDueDay") or 0,
+                    loadedDueDay,
                     xmlFile:getString(loanKey .. "#label") or "",
-                    loadedLandId
+                    loadedLandId,
+                    loadedLedger,
+                    nil,
+                    nil,
+                    loadedLastPeriod,
+                    xmlFile:getBool(loanKey .. "#isPastDue") == true,
+                    xmlFile:getFloat(loanKey .. "#pastDueAmount") or 0,
+                    loadedLastPaidDue,
+                    loadedMissed,
+                    loadedOnTime
                 )
                 table.insert(state.loans, loan)
             end)
@@ -356,19 +432,22 @@ end
 
 -- Installs UI hooks on all peers and loads settings, savegame XML, and period listeners on the server.
 function PR_FinanceCore.onMissionLoaded()
+    if PR_FinanceCore.loadOrCreateSettingsFile ~= nil then
+        PR_FinanceCore.loadOrCreateSettingsFile()
+    end
+
     if PR_FinanceUI ~= nil and PR_FinanceUI.installShopAndLoanHooks ~= nil then
         PR_FinanceUI.installShopAndLoanHooks()
     end
 
-    if g_currentMission:getIsServer() then
-        PR_FinanceCore.loadOrCreateSettingsFile()
+    if g_currentMission ~= nil and g_currentMission:getIsServer() then
         PR_FinanceCore.loadFromXML()
 
         for _, farm in pairs(PR_FinanceCore.getAllFarms()) do
             if farm ~= nil and farm.farmId ~= FarmManager.SPECTATOR_FARM_ID and farm.farmId > 0 then
-                PR_FinanceCore.getOrCreateFarmState(farm.farmId)
-                if PR_LoanEngine ~= nil and PR_LoanEngine.migrateStartingLoanIfNeeded ~= nil then
-                    PR_LoanEngine.migrateStartingLoanIfNeeded(farm.farmId)
+                local state = PR_FinanceCore.getOrCreateFarmState(farm.farmId)
+                if state ~= nil and not state.migratedStartingLoan and PR_FinanceCore.migrateStartingLoanIfNeeded ~= nil then
+                    PR_FinanceCore.migrateStartingLoanIfNeeded(farm.farmId)
                 end
                 if PR_NetWorthCalc ~= nil and PR_NetWorthCalc.recalculate ~= nil then
                     PR_NetWorthCalc.recalculate(farm.farmId)
@@ -376,8 +455,10 @@ function PR_FinanceCore.onMissionLoaded()
             end
         end
 
-        if g_messageCenter ~= nil and MessageType ~= nil and MessageType.PERIOD_CHANGED ~= nil then
-            g_messageCenter:subscribe(MessageType.PERIOD_CHANGED, PR_FinanceCore.onPeriodChanged, PR_FinanceCore)
+        if g_messageCenter ~= nil and MessageType ~= nil then
+            if MessageType.PERIOD_CHANGED ~= nil then
+                g_messageCenter:subscribe(MessageType.PERIOD_CHANGED, PR_FinanceCore.onPeriodChanged, PR_FinanceCore)
+            end
         end
     end
 end

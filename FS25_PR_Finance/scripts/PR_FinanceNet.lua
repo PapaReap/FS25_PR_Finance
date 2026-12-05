@@ -168,9 +168,11 @@ function PR_FinanceActionEvent:run(connection)
         PR_NetWorthCalc.recalculate(self.farmId)
         PR_FinanceNet.broadcastFarmState(self.farmId)
 
-    elseif self.actionType == PR_FinanceNet.ACTION_MAKE_PAYMENT then
+	elseif self.actionType == PR_FinanceNet.ACTION_MAKE_PAYMENT then
         local amount = self.paramA > 0 and self.paramA or nil
-        PR_LoanEngine.makePayment(self.farmId, self.paramB, amount, false)
+        local isManualInstallment = (self.paramC == 1 or self.paramC == 3)
+        local isCatchUpPayment = (self.paramC == 2 or self.paramC == 3)
+        PR_LoanEngine.makePayment(self.farmId, self.paramB, amount, false, isManualInstallment, isCatchUpPayment)
         PR_NetWorthCalc.recalculate(self.farmId)
         PR_FinanceNet.broadcastFarmState(self.farmId)
 
@@ -213,6 +215,9 @@ function PR_FinanceStateEvent:readStream(streamId, connection)
     state.migratedStartingLoan = streamReadBool(streamId)
     state.creditScore = streamReadInt16(streamId)
     state.autoPayEnabled = streamReadBool(streamId)
+    state.consecutiveMissedPayments = streamReadInt16(streamId)
+    state.onTimeStreak = streamReadInt16(streamId)
+    state.permanentCreditDamage = streamReadBool(streamId)
     state.nextLoanId = streamReadInt32(streamId)
 
     local nw = state.netWorth or {}
@@ -240,6 +245,12 @@ function PR_FinanceStateEvent:readStream(streamId, connection)
         local balance = streamReadFloat32(streamId)
         local monthlyPayment = streamReadFloat32(streamId)
         local dueDay = streamReadInt32(streamId)
+        local rawLastPeriod = streamReadInt32(streamId)
+        local lastInstallmentPeriod = (rawLastPeriod and rawLastPeriod > 0) and rawLastPeriod or nil
+        local rawLastPaidDue = streamReadInt32(streamId)
+        local lastPaidDuePeriod = (rawLastPaidDue and rawLastPaidDue > 0) and rawLastPaidDue or nil
+        local isPastDue = streamReadBool(streamId)
+        local pastDueAmount = streamReadFloat32(streamId)
         local label = streamReadString(streamId) or ""
         local rawLandId = streamReadInt32(streamId)
         local farmlandId = (rawLandId and rawLandId > 0) and rawLandId or nil
@@ -256,7 +267,8 @@ function PR_FinanceStateEvent:readStream(streamId, connection)
         end
 
         table.insert(state.loans, PR_FinanceCore.createLoanRecord(
-            id, category, principal, annualRate, termMonths, remainingMonths, balance, monthlyPayment, dueDay, label, farmlandId, entries
+            id, category, principal, annualRate, termMonths, remainingMonths, balance, monthlyPayment, dueDay, label, farmlandId, entries,
+            nil, nil, lastInstallmentPeriod, isPastDue, pastDueAmount, nil, lastPaidDuePeriod
         ))
     end
 
@@ -271,6 +283,9 @@ function PR_FinanceStateEvent:writeStream(streamId, connection)
     streamWriteBool(streamId, state.migratedStartingLoan == true)
     streamWriteInt16(streamId, state.creditScore or 680)
     streamWriteBool(streamId, state.autoPayEnabled == true)
+    streamWriteInt16(streamId, state.consecutiveMissedPayments or 0)
+    streamWriteInt16(streamId, state.onTimeStreak or 0)
+    streamWriteBool(streamId, state.permanentCreditDamage == true)
     streamWriteInt32(streamId, state.nextLoanId or 1)
 
     local nw = state.netWorth or {}
@@ -296,7 +311,11 @@ function PR_FinanceStateEvent:writeStream(streamId, connection)
         streamWriteInt16(streamId, loan.remainingMonths or 0)
         streamWriteFloat32(streamId, loan.balance or 0)
         streamWriteFloat32(streamId, loan.monthlyPayment or 0)
-        streamWriteInt32(streamId, loan.nextDueDay or 0)
+        streamWriteInt32(streamId, loan.nextDuePeriod or loan.nextDueDay or 0)
+        streamWriteInt32(streamId, loan.lastInstallmentPeriod or 0)
+        streamWriteInt32(streamId, loan.lastPaidDuePeriod or 0)
+        streamWriteBool(streamId, loan.isPastDue == true)
+        streamWriteFloat32(streamId, loan.pastDueAmount or 0)
         streamWriteString(streamId, loan.label or "")
         streamWriteInt32(streamId, loan.farmlandId or 0)
 

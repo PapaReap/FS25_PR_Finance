@@ -8,6 +8,11 @@ PR_LoanEngine.ORIGINATION_POINTS_PCT = 0.02       -- Fallback 2% upfront origina
 PR_LoanEngine.EARLY_SALE_PENALTY_MONTHS = 12      -- 12-month sliding penalty window
 PR_LoanEngine.EARLY_SALE_PENALTY_START_PCT = 0.12 -- Starts at 12% in month 0 and drops 1% per month elapsed
 
+PR_LoanEngine.LATE_FEE_AMOUNT = 35
+PR_LoanEngine.PERMANENT_DAMAGE_STREAK = 2
+PR_LoanEngine.PERMANENT_DAMAGE_SCORE_CAP = 620
+PR_LoanEngine.REPAIR_ON_TIME_MONTHS_REQUIRED = 6
+
 -- Credit tiers: minScore -> rateOffset relative to Fair (640-699), maxDebtToAssetRatio, personalLoanCap
 PR_LoanEngine.CREDIT_TIERS = {
     { minScore = 760, label = "Excellent", rateOffset = -0.020, maxLeverage = 0.85, personalCap = 500000 },
@@ -25,6 +30,81 @@ PR_LoanEngine.ALLOWED_TERMS = {
     land      = { 12, 24, 36, 48, 60, 120, 180, 240, 300, 360 }
 }
 
+-- Computes healthy vs. delinquent loan ratios across a farm's active loans.
+local function getLoanStandingRatios(state)
+    local loans = (state and state.loans) or {}
+    local total = #loans
+    if total <= 0 then
+        return 1.0, 0.0, 0, 0
+    end
+
+    local goodCount = 0
+    local badCount = 0
+    for _, l in ipairs(loans) do
+        local missed = tonumber(l and l.consecutiveMissedPayments) or 0
+        if missed == 0 then
+            goodCount = goodCount + 1
+        elseif missed >= 2 then
+            badCount = badCount + 1
+        end
+    end
+
+    return goodCount / total, badCount / total, goodCount, badCount
+end
+
+-- Returns the catch-up amount needed to bring a past-due loan current.
+function PR_LoanEngine.getCatchUpAmount(loan)
+    if loan == nil then
+        return 0
+    end
+    local pastDueAmt = math.max(0, math.floor(tonumber(loan.pastDueAmount or 0) or 0))
+    local balance = math.max(0, math.floor(tonumber(loan.balance or 0) or 0))
+    if pastDueAmt > 0 then
+        return math.min(balance, pastDueAmt)
+    end
+    if loan.isPastDue == true then
+        return math.min(balance, math.max(0, math.floor(tonumber(loan.monthlyPayment or 0) or 0)))
+    end
+    return 0
+end
+
+-- Records per-loan on-time payment progress (at most once per period) and repairs overall credit proportionally to loan standing.
+function PR_LoanEngine.recordOnTimeCreditProgress(state, loan, wasOnTime, isPayoff, currentPeriod)
+    if state == nil then
+        return
+    end
+
+    local period = tonumber(currentPeriod) or ((g_currentMission and g_currentMission.environment and g_currentMission.environment.currentPeriod) or 1)
+    local streakIncrementedThisCycle = false
+
+    if loan ~= nil then
+        loan.consecutiveMissedPayments = 0
+        if wasOnTime and loan.lastOnTimeStreakPeriod ~= period then
+            loan.lastOnTimeStreakPeriod = period
+            loan.onTimeStreak = (loan.onTimeStreak or 0) + 1
+            streakIncrementedThisCycle = true
+        end
+    end
+
+    local score = state.creditScore or PR_LoanEngine.DEFAULT_CREDIT_SCORE or 680
+    local goodRatio = select(1, getLoanStandingRatios(state))
+    local loanStreak = (loan and loan.onTimeStreak) or (state.onTimeStreak or 0)
+    local delta = 0
+
+    if wasOnTime and streakIncrementedThisCycle then
+        if loanStreak >= (PR_LoanEngine.REPAIR_ON_TIME_MONTHS_REQUIRED or 6) then
+            local baseGain = isPayoff and 8 or 4
+            delta = math.max(1, math.floor((baseGain * math.max(0.25, goodRatio)) + 0.5))
+        elseif isPayoff then
+            delta = math.max(1, math.floor((2 * math.max(0.25, goodRatio)) + 0.5))
+        end
+    elseif isPayoff then
+        delta = 1
+    end
+
+    state.creditScore = PR_LoanEngine.clampCreditScore(score + delta, state)
+end
+
 -- Returns the configured origination fee percentage from PR_FinanceSettings.xml (default 2%).
 function PR_LoanEngine.getOriginationFeePct()
     local s = PR_FinanceCore and PR_FinanceCore.settings
@@ -35,8 +115,13 @@ function PR_LoanEngine.getOriginationFeePct()
 end
 
 -- Clamps a credit score within the valid [300, 850] range.
-function PR_LoanEngine.clampCreditScore(score)
-    return math.max(PR_LoanEngine.MIN_CREDIT_SCORE, math.min(PR_LoanEngine.MAX_CREDIT_SCORE, math.floor(score or PR_LoanEngine.DEFAULT_CREDIT_SCORE)))
+function PR_LoanEngine.clampCreditScore(score, state)
+    local clamped = math.max(PR_LoanEngine.MIN_CREDIT_SCORE, math.min(PR_LoanEngine.MAX_CREDIT_SCORE, math.floor(score or PR_LoanEngine.DEFAULT_CREDIT_SCORE)))
+    if state ~= nil and state.permanentCreditDamage == true then
+        local cap = PR_LoanEngine.PERMANENT_DAMAGE_SCORE_CAP or 620
+        clamped = math.min(clamped, cap)
+    end
+    return clamped
 end
 
 -- Resolves the credit tier table matching the given credit score.
@@ -324,8 +409,8 @@ function PR_LoanEngine.findLoanIndex(state, loanId)
     return nil, nil
 end
 
--- Processes a scheduled installment or manual/extra principal payment on the server.
-function PR_LoanEngine.makePayment(farmId, loanId, amount, isScheduledInstallment)
+-- Processes a scheduled installment, early/on-time manual installment, catch-up, or extra principal payment on the server.
+function PR_LoanEngine.makePayment(farmId, loanId, amount, isScheduledInstallment, isManualInstallment, isCatchUpPayment)
     if not g_currentMission:getIsServer() then
         return false, "server_only"
     end
@@ -341,9 +426,34 @@ function PR_LoanEngine.makePayment(farmId, loanId, amount, isScheduledInstallmen
         return false, "loan_not_found"
     end
 
-    local monthlyInterest = math.floor((loan.balance * (loan.annualRate / 12)) + 0.5)
-    local totalPayoff = loan.balance + (isScheduledInstallment and monthlyInterest or 0)
-    local payment = amount ~= nil and math.floor(amount) or math.min(loan.monthlyPayment, totalPayoff)
+    local currentPeriod = (g_currentMission.environment and g_currentMission.environment.currentPeriod) or 1
+    local currentDuePeriod = tonumber(loan.nextDuePeriod or loan.nextDueDay) or (currentPeriod + 1)
+    local cycleAlreadyPaid = (tonumber(loan.lastPaidDuePeriod) == currentDuePeriod)
+    local wasPastDue = (loan.isPastDue == true) or ((tonumber(loan.pastDueAmount or 0) or 0) > 0)
+    local catchUpAmt = PR_LoanEngine.getCatchUpAmount(loan)
+
+    if wasPastDue and isCatchUpPayment ~= true then
+        return false, "account_past_due"
+    end
+
+    local isInstallmentPayment = (isScheduledInstallment == true or isManualInstallment == true) and (not cycleAlreadyPaid)
+    local monthlyInterest = math.floor((loan.balance * ((loan.annualRate or 0) / 12)) + 0.5)
+
+    local totalPayoff
+    if isCatchUpPayment == true and catchUpAmt > 0 then
+        totalPayoff = catchUpAmt
+    else
+        totalPayoff = loan.balance + (isInstallmentPayment and monthlyInterest or 0)
+    end
+
+    local payment
+    if isCatchUpPayment == true and catchUpAmt > 0 then
+        payment = catchUpAmt
+    elseif amount ~= nil then
+        payment = math.floor(amount)
+    else
+        payment = math.min(loan.monthlyPayment or 0, totalPayoff)
+    end
 
     if payment <= 0 then
         return false, "invalid_amount"
@@ -356,28 +466,68 @@ function PR_LoanEngine.makePayment(farmId, loanId, amount, isScheduledInstallmen
 
     g_currentMission:addMoney(-payment, farmId, MoneyType.LOAN, true)
 
-    local interestPaid = math.min(payment, monthlyInterest)
+    local interestPaid = isInstallmentPayment and math.min(payment, monthlyInterest) or 0
     local principalPaid = math.max(0, payment - interestPaid)
     loan.balance = math.max(0, loan.balance - principalPaid)
 
+    local entryKind = "principal"
+    local entryNote = "Principal payment"
+    if isCatchUpPayment == true then
+        entryKind = "catchup"
+        entryNote = "Past-due catch-up payment"
+    elseif isInstallmentPayment then
+        if isScheduledInstallment then
+            entryKind = "autopay"
+            entryNote = "Installment payment (auto)"
+        else
+            entryKind = "installment_manual"
+            entryNote = "Installment Payment (manual)"
+        end
+        loan.lastInstallmentPeriod = currentPeriod
+        loan.lastPaidDuePeriod = currentDuePeriod
+    end
+
     loan.ledger = loan.ledger or {}
-    local currentPeriod = (g_currentMission.environment and g_currentMission.environment.currentPeriod) or 1
     table.insert(loan.ledger, {
         period = currentPeriod,
-        kind = isScheduledInstallment and "autopay" or "payment",
+        kind = entryKind,
         amount = -payment,
-        note = isScheduledInstallment and "Auto-Pay Installment" or "Manual / Extra Payment"
+        note = entryNote
     })
 
-    local coversInstallment = (loan.balance == 0) or (payment >= (loan.monthlyPayment or 0))
-    if coversInstallment then
-        loan.remainingMonths = math.max(0, (loan.remainingMonths or 1) - 1)
-        if isScheduledInstallment then
-            loan.nextDueDay = (loan.nextDueDay or 1) + 1
+    local clearedPastDue = false
+    if isCatchUpPayment == true or payment >= catchUpAmt then
+        loan.pastDueAmount = math.max(0, (loan.pastDueAmount or 0) - payment)
+        if loan.pastDueAmount <= 0 or loan.balance <= 0 then
+            loan.pastDueAmount = 0
+            loan.isPastDue = false
+            loan.lastMissedPeriod = nil
+            loan.lastPastDueWarningPeriod = nil
+            clearedPastDue = wasPastDue
+        end
+    else
+        loan.pastDueAmount = math.max(0, (loan.pastDueAmount or 0) - payment)
+    end
+
+    if clearedPastDue then
+        local nextCycle = math.max(currentPeriod + 1, currentDuePeriod + 1)
+        loan.nextDuePeriod = nextCycle
+        loan.nextDueDay = nextCycle
+    else
+        local coversInstallment = (loan.balance == 0) or (isInstallmentPayment and payment >= (loan.monthlyPayment or 0))
+        if coversInstallment then
+            loan.remainingMonths = math.max(0, (loan.remainingMonths or 1) - 1)
+            local advancedDue = math.max(currentPeriod + 1, currentDuePeriod + 1)
+            loan.nextDuePeriod = advancedDue
+            loan.nextDueDay = advancedDue
         end
     end
 
-    state.creditScore = PR_LoanEngine.clampCreditScore(state.creditScore + (loan.balance == 0 and 6 or 2))
+    local stillPastDue = (loan.isPastDue == true) or ((loan.pastDueAmount or 0) > 0)
+    if not stillPastDue then
+        local onTime = (not wasPastDue) or (isScheduledInstallment == true) or (isManualInstallment == true)
+        PR_LoanEngine.recordOnTimeCreditProgress(state, loan, onTime, loan.balance <= 0, currentPeriod)
+    end
 
     if loan.balance <= 0 then
         table.remove(state.loans, idx)
@@ -387,7 +537,7 @@ function PR_LoanEngine.makePayment(farmId, loanId, amount, isScheduledInstallmen
     return true, nil
 end
 
--- Evaluates due installments on period rollover, running auto-pay or accruing unpaid interest/penalties.
+-- Evaluates due installments once the due date has passed (next day after due date = late) and stacks each missed period.
 function PR_LoanEngine.processPeriodTick(farmId, currentPeriod)
     if g_currentMission == nil or g_currentMission.getIsServer == nil or not g_currentMission:getIsServer() then
         return
@@ -403,34 +553,89 @@ function PR_LoanEngine.processPeriodTick(farmId, currentPeriod)
         return
     end
 
-    if state.lastProcessedPeriod == period then
-        return
-    end
     state.lastProcessedPeriod = period
+
+    local env = g_currentMission.environment
+    local daysPerPeriod = math.max(1, (env and env.daysPerPeriod) or 1)
+    local currentDayInPeriod = math.max(1, math.floor((env and env.currentDayInPeriod) or 1))
+    local totalDay = ((period - 1) * daysPerPeriod) + currentDayInPeriod
+    local lateFee = PR_LoanEngine.LATE_FEE_AMOUNT or 35
 
     for i = #state.loans, 1, -1 do
         local loan = state.loans[i]
         if loan ~= nil then
             local duePeriod = tonumber(loan.nextDuePeriod or loan.nextDueDay) or (period + 1)
-            if period >= duePeriod then
-                if state.autoPayEnabled then
-                    local paid = PR_LoanEngine.makePayment(farmId, loan.id, nil, true)
-                    if paid then
-                        loan.nextDuePeriod = period + 1
-                        loan.nextDueDay = period + 1
-                    else
-                        local interest = math.floor((loan.balance * ((loan.annualRate or 0) / 12)) + 0.5)
-                        loan.balance = loan.balance + interest
-                        loan.nextDuePeriod = period + 1
-                        loan.nextDueDay = period + 1
-                        state.creditScore = PR_LoanEngine.clampCreditScore((state.creditScore or 680) - 12)
-                    end
-                else
-                    local interest = math.floor((loan.balance * ((loan.annualRate or 0) / 12)) + 0.5)
-                    loan.balance = loan.balance + interest
+            local dueTotalDay = ((duePeriod - 1) * daysPerPeriod) + 1
+            local lastMissed = tonumber(loan.lastMissedPeriod)
+            local alreadyCountedThisPeriod = (lastMissed == period)
+            local isPastDueNow = (totalDay > dueTotalDay) or (loan.isPastDue == true and not alreadyCountedThisPeriod)
+
+            if isPastDueNow and not alreadyCountedThisPeriod then
+                local paid = false
+                if state.autoPayEnabled and loan.isPastDue ~= true then
+                    paid = PR_LoanEngine.makePayment(farmId, loan.id, nil, true, false, false)
+                end
+
+                if paid then
                     loan.nextDuePeriod = period + 1
                     loan.nextDueDay = period + 1
-                    state.creditScore = PR_LoanEngine.clampCreditScore((state.creditScore or 680) - 8)
+                    loan.isPastDue = false
+                    loan.pastDueAmount = 0
+                    loan.lastMissedPeriod = nil
+                    loan.lastPastDueWarningPeriod = nil
+                else
+                    local dueAmt = math.min(math.max(0, loan.balance or 0), math.max(0, loan.monthlyPayment or 0))
+                    local interest = math.floor(((loan.balance or 0) * ((loan.annualRate or 0) / 12)) + 0.5)
+                    local penaltyTotal = interest + lateFee
+
+                    loan.isPastDue = true
+                    loan.lastMissedPeriod = period
+                    loan.lastOnTimeStreakPeriod = nil
+                    loan.balance = (loan.balance or 0) + penaltyTotal
+                    loan.pastDueAmount = math.min(loan.balance, (loan.pastDueAmount or 0) + dueAmt + penaltyTotal)
+
+                    loan.onTimeStreak = 0
+                    loan.consecutiveMissedPayments = (loan.consecutiveMissedPayments or 0) + 1
+                    local loanMissedCount = loan.consecutiveMissedPayments
+                    local affectsCredit = (loanMissedCount >= 2)
+
+                    if affectsCredit then
+                        if loanMissedCount >= (PR_LoanEngine.PERMANENT_DAMAGE_STREAK or 2) then
+                            state.permanentCreditDamage = true
+                        end
+
+                        local badRatio = select(2, getLoanStandingRatios(state))
+                        local rawPenalty = 8 + (4 * math.max(1, loanMissedCount))
+                        local scaledPenalty = math.max(2, math.floor((rawPenalty * math.max(0.25, badRatio)) + 0.5))
+                        state.creditScore = PR_LoanEngine.clampCreditScore((state.creditScore or 680) - scaledPenalty, state)
+                    end
+
+                    local ledgerNote = affectsCredit
+                        and string.format("Late interest + $%d fee (credit score affected)", lateFee)
+                        or string.format("Late interest + $%d fee", lateFee)
+
+                    loan.ledger = loan.ledger or {}
+                    table.insert(loan.ledger, {
+                        period = period,
+                        kind = "late_fee",
+                        amount = -penaltyTotal,
+                        note = ledgerNote
+                    })
+
+                    if loan.lastPastDueWarningPeriod ~= period then
+                        loan.lastPastDueWarningPeriod = period
+                        table.insert(loan.ledger, {
+                            period = period,
+                            kind = "past_due_warning",
+                            amount = -(loan.pastDueAmount or 0),
+                            note = "Past Due Warning: Account is past due and could negatively affect your credit score. Please make a payment today."
+                        })
+                    end
+
+                    if loan.nextDuePeriod == nil or loan.nextDuePeriod <= 0 then
+                        loan.nextDuePeriod = duePeriod
+                        loan.nextDueDay = duePeriod
+                    end
                 end
             end
         end
